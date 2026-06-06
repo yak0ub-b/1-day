@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>1 DAY</title>
+
+<!-- PWA -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="1 DAY">
+<meta name="theme-color" content="#fbfaf6">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.svg">
+
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --hand: 'Caveat', cursive;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background: #fbfaf6;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  #root { height: 100%; height: 100dvh; }
+  button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  [contenteditable] { -webkit-user-select: text; user-select: text; }
+</style>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" crossorigin="anonymous"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<!-- ── Données globales (plain JS, pas de JSX) ──────────────────────────── -->
+<script>
+(function () {
+  // ── Calcul dynamique de la date ──────────────────────────────────────────
+  var today = new Date();
+  var year  = today.getFullYear();
+  var month = today.getMonth();      // 0-indexed
+  var date  = today.getDate();
+
+  // Jour ISO : 0 = Lun … 6 = Dim
+  var rawDay = today.getDay();
+  var isoDay = rawDay === 0 ? 6 : rawDay - 1;
+
+  // Numéro de semaine ISO 8601
+  var jan4 = new Date(year, 0, 4);
+  var startW1 = new Date(jan4);
+  var d4 = jan4.getDay() === 0 ? 6 : jan4.getDay() - 1;
+  startW1.setDate(jan4.getDate() - d4);
+  var monday = new Date(today);
+  monday.setDate(today.getDate() - isoDay);
+  var weekNum = Math.round((monday - startW1) / (7 * 86400000)) + 1;
+
+  // Libellé plage de la semaine
+  var sunday = new Date(monday); sunday.setDate(monday.getDate() + 6);
+  var fmt = function (d) {
+    return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  };
+
+  // Mois
+  var firstDayRaw = new Date(year, month, 1).getDay();
+  var firstWeekday = firstDayRaw === 0 ? 6 : firstDayRaw - 1;
+  var daysInMonth  = new Date(year, month + 1, 0).getDate();
+  var monthNames   = [
+    'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+    'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
+  ];
+
+  window.DATE_INFO = {
+    isoDay      : isoDay,
+    weekLabel   : 'Semaine ' + weekNum,
+    weekRange   : fmt(monday) + ' → ' + fmt(sunday),
+    monthLabel  : monthNames[month],
+    todayDate   : date,
+    daysInMonth : daysInMonth,
+    firstWeekday: firstWeekday,
+    todayISO    : today.toISOString().slice(0, 10),
+  };
+
+  // ── Thème minimal ──────────────────────────────────────────────────────
+  window.DAY_THEME = {
+    paper      : '#fbfaf6',
+    paperDeep  : '#f5f3ee',
+    ink        : '#26241f',
+    inkSoft    : '#a39d8f',
+    hand       : '#26241f',
+    accent     : '#c0473b',
+    deep       : '#6f6657',
+    done       : '#26241f',
+    hairline   : 'rgba(40,38,30,0.10)',
+    blockBg    : '#ffffff',
+    blockInk   : '#26241f',
+    blockBorder: 'rgba(40,38,30,0.16)',
+    blockRadius: 14,
+    shadow     : '0 1px 3px rgba(40,38,30,0.07)',
+  };
+
+  // ── Géométrie de la timeline ───────────────────────────────────────────
+  window.DAY_GEO = {
+    dayStart: 6 * 60,
+    dayEnd  : 22 * 60,
+    hourH   : 66,
+    gutter  : 48,
+  };
+
+  // ── Objectifs par défaut ───────────────────────────────────────────────
+  window.DAY_OBJECTIVES = [
+    { id: 'corps',   label: 'Corps & énergie',  target: 6  },
+    { id: 'cerveau', label: 'Cerveau',           target: 10 },
+    { id: 'agence',  label: 'Agence web',        target: 12 },
+    { id: 'autre',   label: 'Autre',             target: 4  },
+  ];
+
+  // ── Historique deep work (depuis localStorage) ─────────────────────────
+  var deepHistory = {};
+  var di = window.DATE_INFO;
+  // Semaine : on charge les 6 autres jours (aujourd'hui = live)
+  for (var i = 0; i < 7; i++) {
+    if (i === di.isoDay) continue;
+    var d = new Date();
+    d.setDate(d.getDate() - di.isoDay + i);
+    var iso = d.toISOString().slice(0, 10);
+    deepHistory['week_' + i] = parseFloat(localStorage.getItem('1day:deep:' + iso) || '0');
+  }
+  // Mois
+  var curYear  = today.getFullYear();
+  var curMonth = today.getMonth();
+  var monthDeep = [];
+  for (var day = 1; day <= di.daysInMonth; day++) {
+    if (day === di.todayDate) { monthDeep.push(0); continue; }
+    var ds = new Date(curYear, curMonth, day).toISOString().slice(0, 10);
+    monthDeep.push(parseFloat(localStorage.getItem('1day:deep:' + ds) || '0'));
+  }
+  window.DEEP_HISTORY = { week: deepHistory, monthDeep: monthDeep };
+})();
+</script>
+
+<!-- ── Composants React (JSX via Babel) ─────────────────────────────────── -->
+<script type="text/babel">
+const { useState, useEffect, useRef, useMemo } = React;
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+const pad2       = (n) => String(n).padStart(2, '0');
+const fmtTime    = (min) => `${pad2(Math.floor(min / 60))}:${pad2(min % 60)}`;
+const fmtRange   = (s, d) => `${fmtTime(s)} – ${fmtTime(s + d)}`;
+const fmtDur     = (dur) => {
+  const h = Math.floor(dur / 60), m = dur % 60;
+  return h ? (m ? `${h}h${pad2(m)}` : `${h}h`) : `${m}min`;
+};
+const nowMin     = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const DEEP_UNITS = [0, 0.5, 1, 1.5, 2, 3, 4];
+const fmtDeep    = (n) => {
+  if (!n) return '0';
+  const w = Math.floor(n);
+  return w === 0 ? '½' : (n - w >= 0.5 ? `${w}½` : `${w}`);
+};
+
+function frenchDate() {
+  try {
+    const s = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  } catch { return "Aujourd'hui"; }
+}
+
+// ── Icons ─────────────────────────────────────────────────────────────────
+function Ic({ d, size = 18, sw = 1.6, fill = 'none', children, vb = 24, style }) {
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${vb} ${vb}`} fill={fill}
+      stroke={fill === 'none' ? 'currentColor' : 'none'} strokeWidth={sw}
+      strokeLinecap="round" strokeLinejoin="round" style={style}>
+      {children || <path d={d} />}
+    </svg>
+  );
+}
+const IcPlus    = (p) => <Ic {...p} d="M12 5v14M5 12h14" />;
+const IcCheck   = (p) => <Ic {...p} d="M4 12.5l5 5L20 6" />;
+const IcChevron = (p) => <Ic {...p} d="M5 9l7 7 7-7" />;
+const IcTrash   = (p) => <Ic {...p} d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13" />;
+const IcDeep    = ({ size = 14, style }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" style={style}>
+    <path d="M12 2l8 10-8 10-8-10z" fill="currentColor" />
+  </svg>
+);
+const IcDay   = (p) => <Ic {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19" /></Ic>;
+const IcWeek  = (p) => <Ic {...p}><path d="M4 7h16M8 4v3M16 4v3" /><rect x="4" y="7" width="16" height="13" rx="1.5" /><path d="M8 12h2M14 12h2M8 16h2M14 16h2" /></Ic>;
+const IcMonth = (p) => <Ic {...p}><rect x="4" y="5" width="16" height="15" rx="1.5" /><path d="M4 9h16M8 3v3M16 3v3M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01" /></Ic>;
+
+// ── TimeAxis ──────────────────────────────────────────────────────────────
+function TimeAxis({ t }) {
+  const { dayStart, dayEnd, hourH, gutter } = window.DAY_GEO;
+  const [now, setNow] = useState(nowMin);
+  useEffect(() => { const id = setInterval(() => setNow(nowMin()), 20000); return () => clearInterval(id); }, []);
+  const inRange = now >= dayStart && now <= dayEnd;
+  const y = (Math.min(dayEnd, Math.max(dayStart, now)) - dayStart) / 60 * hourH;
+  return (
+    <div style={{ position: 'absolute', inset: 0, zIndex: 4, pointerEvents: 'none' }}>
+      <div style={{ position: 'absolute', left: gutter, top: 0, bottom: 0, width: 1.5, background: t.accent, opacity: 0.18 }} />
+      {inRange && <div style={{ position: 'absolute', left: gutter, top: 0, height: y, width: 1.5, background: t.accent, opacity: 0.5 }} />}
+      {inRange && <div style={{ position: 'absolute', left: gutter - 4, top: y - 4, width: 9, height: 9, borderRadius: 9, background: t.accent, boxShadow: `0 0 0 3px ${t.paper}, 0 1px 2px rgba(0,0,0,0.2)` }} />}
+    </div>
+  );
+}
+
+// ── TaskBlock ─────────────────────────────────────────────────────────────
+function TaskBlock({ t, task, obj, onOpen, onToggle }) {
+  const { dayStart, hourH, gutter } = window.DAY_GEO;
+  const top  = (task.start - dayStart) / 60 * hourH;
+  const h    = Math.max(34, task.dur / 60 * hourH - 4);
+  const compact = h < 50;
+  const isDeep  = (task.deepUnits || 0) > 0;
+  const done    = task.done;
+  return (
+    <div onClick={() => onOpen(task.id)} style={{
+      position: 'absolute', top, height: h, left: gutter + 10, right: 10,
+      background: isDeep ? `color-mix(in srgb, ${t.deep} 6%, ${t.blockBg})` : t.blockBg,
+      border: `1px solid ${t.blockBorder}`, borderRadius: t.blockRadius,
+      boxShadow: t.shadow, cursor: 'pointer',
+      padding: compact ? '5px 12px' : '7px 13px',
+      display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 2,
+      opacity: done ? 0.5 : 1, overflow: 'hidden', transition: 'opacity .15s',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <button onClick={(e) => { e.stopPropagation(); onToggle(task.id); }} style={{
+          flex: '0 0 auto', width: 18, height: 18, borderRadius: 6, cursor: 'pointer',
+          border: `1.5px solid ${done ? t.done : t.blockBorder}`,
+          background: done ? t.done : 'transparent', color: t.blockBg,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0,
+        }}>{done && <IcCheck size={12} sw={2.4} />}</button>
+        <span style={{
+          flex: 1, minWidth: 0, fontFamily: 'var(--mono)', fontSize: 13, fontWeight: 600,
+          color: t.blockInk, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+          textDecoration: done ? 'line-through' : 'none', textDecorationColor: t.inkSoft,
+        }}>{task.title}</span>
+        {isDeep && (
+          <span style={{ flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: 3, color: t.deep, fontFamily: 'var(--mono)', fontSize: 10.5, fontWeight: 700 }}>
+            <IcDeep size={10} />{fmtDeep(task.deepUnits)}
+          </span>
+        )}
+      </div>
+      {!compact && (
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, paddingLeft: 26 }}>
+          <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: t.inkSoft, letterSpacing: '0.02em' }}>
+            {fmtRange(task.start, task.dur)}
+          </span>
+          {obj && h > 56 && (
+            <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: t.inkSoft, opacity: 0.8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              · {obj.label}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── TodayScreen ───────────────────────────────────────────────────────────
+function TodayScreen({ t, tasks, objMap, onOpenTask, onToggleDone }) {
+  const { dayStart, dayEnd, hourH, gutter } = window.DAY_GEO;
+  const hours = [];
+  for (let m = dayStart; m <= dayEnd; m += 60) hours.push(m);
+  const tlH = (dayEnd - dayStart) / 60 * hourH;
+
+  const deepPlanned = tasks.reduce((a, x) => a + (x.deepUnits || 0), 0);
+  const deepDone    = tasks.filter(x => x.done).reduce((a, x) => a + (x.deepUnits || 0), 0);
+  const doneCount   = tasks.filter(x => x.done).length;
+
+  return (
+    <div>
+      {/* Header */}
+      <div style={{ padding: '18px 20px 14px' }}>
+        <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, letterSpacing: '0.22em', textTransform: 'uppercase', color: t.inkSoft }}>
+          Aujourd'hui
+        </div>
+        <div style={{ fontFamily: 'var(--hand)', fontSize: 34, lineHeight: 1.02, color: t.hand, marginTop: 2, fontWeight: 700 }}>
+          {frenchDate()}
+        </div>
+        <div style={{ display: 'flex', gap: 16, marginTop: 12, fontFamily: 'var(--mono)', fontSize: 11.5, color: t.ink }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ color: t.deep, display: 'flex' }}><IcDeep size={10} /></span>
+            <b style={{ fontWeight: 700 }}>{fmtDeep(deepDone)}/{fmtDeep(deepPlanned)}</b>&nbsp;deep work
+          </span>
+          <span style={{ color: t.inkSoft }}>·</span>
+          <span><b style={{ fontWeight: 700 }}>{doneCount}/{tasks.length}</b> faites</span>
+        </div>
+      </div>
+
+      {/* Timeline */}
+      <div style={{ position: 'relative', height: tlH, marginBottom: 32 }}>
+        {hours.map((m) => {
+          const top = (m - dayStart) / 60 * hourH;
+          return (
+            <div key={m}>
+              <div style={{ position: 'absolute', left: 0, right: 0, top, height: 1, background: t.hairline }} />
+              <div style={{ position: 'absolute', left: 0, top: top - 7, width: gutter - 10, textAlign: 'right', fontFamily: 'var(--mono)', fontSize: 11, color: t.inkSoft, fontWeight: 500 }}>
+                {pad2(m / 60)}
+              </div>
+            </div>
+          );
+        })}
+        {tasks.map(task => (
+          <TaskBlock key={task.id} t={t} task={task} obj={objMap[task.wig]}
+            onOpen={onOpenTask} onToggle={onToggleDone} />
+        ))}
+        <TimeAxis t={t} />
+      </div>
+
+      {/* Empty state */}
+      {tasks.length === 0 && (
+        <div style={{ textAlign: 'center', padding: '40px 32px', fontFamily: 'var(--mono)', fontSize: 12, color: t.inkSoft, lineHeight: 1.7 }}>
+          <div style={{ fontFamily: 'var(--hand)', fontSize: 26, color: t.hand, marginBottom: 8 }}>Journée vierge</div>
+          Appuie sur + pour ajouter ta première tâche.
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Editable ──────────────────────────────────────────────────────────────
+function Editable({ t, value, placeholder, onCommit, style, multiline }) {
+  const ref  = useRef(null);
+  const [empty, setEmpty] = useState(!value);
+  useEffect(() => {
+    if (ref.current && ref.current.textContent !== (value || ''))
+      ref.current.textContent = value || '';
+  }, []);
+  return (
+    <div style={{ position: 'relative' }}>
+      {empty && (
+        <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', color: t.inkSoft, opacity: 0.6, fontStyle: 'italic', ...style }}>
+          {placeholder}
+        </div>
+      )}
+      <div ref={ref} contentEditable suppressContentEditableWarning
+        onInput={(e) => setEmpty(!e.currentTarget.textContent.trim())}
+        onKeyDown={(e) => { if (!multiline && e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
+        onBlur={(e) => onCommit(e.currentTarget.textContent.trim())}
+        style={{ outline: 'none', whiteSpace: 'pre-wrap', minHeight: '1em', borderRadius: 3, ...style }} />
+    </div>
+  );
+}
+
+// ── Stepper ───────────────────────────────────────────────────────────────
+function Stepper({ t, label, value, onDec, onInc }) {
+  const btn = {
+    width: 34, height: 34, borderRadius: 8, border: `1px solid ${t.blockBorder}`,
+    background: t.blockBg, color: t.ink, cursor: 'pointer',
+    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0,
+  };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span style={{ fontFamily: 'var(--mono)', fontSize: 9.5, letterSpacing: '0.14em', textTransform: 'uppercase', color: t.inkSoft }}>{label}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <button style={btn} onClick={onDec}><Ic d="M5 12h14" size={16} /></button>
+        <span style={{ fontFamily: 'var(--mono)', fontSize: 15, fontWeight: 700, minWidth: 58, textAlign: 'center', color: t.ink }}>{value}</span>
+        <button style={btn} onClick={onInc}><IcPlus size={16} /></button>
+      </div>
+    </div>
+  );
+}
+
+// ── DeepSelect ────────────────────────────────────────────────────────────
+function DeepSelect({ t, value, onChange }) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${DEEP_UNITS.length}, 1fr)`, gap: 5 }}>
+      {DEEP_UNITS.map((u) => {
+        const on = (value || 0) === u;
+        return (
+          <button key={u} onClick={() => onChange(u)} style={{
+            padding: '9px 0', borderRadius: 7, cursor: 'pointer',
+            fontFamily: 'var(--mono)', fontSize: 13, fontWeight: 700, lineHeight: 1,
+            border: `1px solid ${on ? t.deep : t.blockBorder}`,
+            background: on ? t.deep : 'transparent',
+            color: on ? '#fff' : (u === 0 ? t.inkSoft : t.ink),
+            transition: 'all .12s',
+          }}>{u === 0 ? '—' : fmtDeep(u)}</button>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── TaskSheet (bottom sheet) ───────────────────────────────────────────────
+function TaskSheet({ t, task, objectives, onChange, onClose, onDelete, onToggleDone }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => { const id = setTimeout(() => setShown(true), 20); return () => clearTimeout(id); }, []);
+  const close = () => { setShown(false); setTimeout(onClose, 260); };
+  if (!task) return null;
+  const { dayStart, dayEnd } = window.DAY_GEO;
+  const clamp = (v) => Math.max(dayStart, Math.min(dayEnd - 15, v));
+
+  const card = { border: `1px solid ${t.hairline}`, background: t.blockBg, borderRadius: 8, padding: '16px', boxShadow: t.shadow };
+
+  return (
+    <div style={{ position: 'absolute', inset: 0, zIndex: 20, display: 'flex', flexDirection: 'column' }}>
+      {/* Backdrop */}
+      <div onClick={close} style={{ position: 'absolute', inset: 0, background: 'rgba(20,16,10,0.36)', opacity: shown ? 1 : 0, transition: 'opacity .24s' }} />
+
+      {/* Sheet */}
+      <div style={{
+        position: 'absolute', left: 0, right: 0, bottom: 0,
+        top: 'env(safe-area-inset-top, 24px)',
+        background: t.paper, borderRadius: '18px 18px 0 0',
+        boxShadow: '0 -12px 48px rgba(0,0,0,0.18)',
+        transform: shown ? 'translateY(0)' : 'translateY(100%)',
+        transition: 'transform .28s cubic-bezier(.22,.7,.25,1)',
+        display: 'flex', flexDirection: 'column', overflow: 'hidden', color: t.ink,
+      }}>
+        {/* Handle + header */}
+        <div style={{ flex: '0 0 auto', padding: '8px 18px 10px', borderBottom: `1px solid ${t.hairline}` }}>
+          <div style={{ width: 40, height: 4, borderRadius: 4, background: t.inkSoft, opacity: 0.35, margin: '0 auto 12px' }} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, letterSpacing: '0.2em', textTransform: 'uppercase', color: t.inkSoft }}>Fiche de tâche</span>
+            <button onClick={close} style={{ background: 'none', border: 'none', cursor: 'pointer', color: t.ink, display: 'flex', padding: 6 }}>
+              <IcChevron size={20} />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable body */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '16px 18px 24px' }}>
+          <Editable t={t} value={task.title} placeholder="Titre de la tâche…"
+            onCommit={(v) => onChange({ title: v || 'Sans titre' })}
+            style={{ fontFamily: 'var(--hand)', fontSize: 32, lineHeight: 1.05, color: t.ink, fontWeight: 700 }} />
+
+          <div style={{ display: 'flex', gap: 24, marginTop: 16, paddingBottom: 18, borderBottom: `1px solid ${t.hairline}` }}>
+            <Stepper t={t} label="Début" value={fmtTime(task.start)}
+              onDec={() => onChange({ start: clamp(task.start - 15) })}
+              onInc={() => onChange({ start: clamp(task.start + 15) })} />
+            <Stepper t={t} label="Durée" value={fmtDur(task.dur)}
+              onDec={() => onChange({ dur: Math.max(15, task.dur - 15) })}
+              onInc={() => onChange({ dur: Math.min(360, task.dur + 15) })} />
+          </div>
+
+          {/* Note */}
+          <div style={{ marginTop: 18 }}>
+            <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: '0.16em', textTransform: 'uppercase', color: t.inkSoft, marginBottom: 8 }}>Note</div>
+            <Editable t={t} value={task.note} placeholder="Décris concrètement la tâche…" multiline
+              onCommit={(v) => onChange({ note: v })}
+              style={{ fontFamily: 'var(--mono)', fontSize: 13, lineHeight: 1.55, color: t.ink }} />
+          </div>
+
+          {/* Pourquoi */}
+          <div style={{ ...card, marginTop: 18, borderLeft: `3px solid ${t.accent}` }}>
+            <div style={{ fontFamily: 'var(--hand)', fontSize: 23, color: t.hand, fontWeight: 700, lineHeight: 1 }}>pourquoi ?</div>
+            <div style={{ marginTop: 10 }}>
+              <Editable t={t} value={task.why} placeholder="Le sens derrière la tâche…" multiline
+                onCommit={(v) => onChange({ why: v })}
+                style={{ fontFamily: 'var(--mono)', fontSize: 12.5, lineHeight: 1.6, color: t.ink }} />
+            </div>
+          </div>
+
+          {/* Comment · 4DX */}
+          <div style={{ ...card, marginTop: 14, borderLeft: `3px solid ${t.hand}` }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+              <div style={{ fontFamily: 'var(--hand)', fontSize: 23, color: t.hand, fontWeight: 700, lineHeight: 1 }}>comment ?</div>
+              <span style={{ fontFamily: 'var(--mono)', fontSize: 9.5, letterSpacing: '0.18em', color: t.inkSoft, textTransform: 'uppercase' }}>4DX</span>
+            </div>
+
+            {/* ① Tâche primordiale */}
+            <div style={{ marginTop: 16 }}>
+              <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: '0.12em', textTransform: 'uppercase', color: t.inkSoft, marginBottom: 10 }}>
+                ① Tâche primordiale
+              </div>
+              <Editable t={t} value={task.primary} multiline
+                placeholder="Ex. « finir le site client », « faire 20 appels »…"
+                onCommit={(v) => onChange({ primary: v })}
+                style={{ fontFamily: 'var(--mono)', fontSize: 14, lineHeight: 1.6, color: t.ink, borderLeft: `2px solid ${t.hand}`, paddingLeft: 12, minHeight: '1.6em' }} />
+            </div>
+
+            {/* ② Catégorie */}
+            <div style={{ marginTop: 22 }}>
+              <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: '0.12em', textTransform: 'uppercase', color: t.inkSoft, marginBottom: 10 }}>
+                ② Catégorie
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {objectives.map((o) => {
+                  const on = task.wig === o.id;
+                  return (
+                    <button key={o.id} onClick={() => onChange({ wig: on ? null : o.id })} style={{
+                      fontFamily: 'var(--mono)', fontSize: 11.5, padding: '7px 14px', borderRadius: 20,
+                      cursor: 'pointer', border: `1px solid ${on ? t.hand : t.blockBorder}`,
+                      background: on ? t.hand : 'transparent', color: on ? '#fff' : t.ink,
+                      fontWeight: on ? 700 : 500, transition: 'all .12s',
+                    }}>{o.label}</button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* ③ Deep work */}
+            <div style={{ marginTop: 22 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+                <IcDeep size={11} style={{ color: t.deep }} />
+                <span style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: '0.12em', textTransform: 'uppercase', color: t.inkSoft }}>
+                  ③ Compte comme … deep work
+                </span>
+              </div>
+              <DeepSelect t={t} value={task.deepUnits} onChange={(u) => onChange({ deepUnits: u })} />
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div style={{
+          flex: '0 0 auto', display: 'flex', gap: 10, padding: '12px 18px',
+          paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+          borderTop: `1px solid ${t.hairline}`, background: t.paperDeep,
+        }}>
+          <button onClick={() => onToggleDone(task.id)} style={{
+            flex: 1, padding: '14px', borderRadius: 8, cursor: 'pointer', border: 'none',
+            fontFamily: 'var(--mono)', fontSize: 13, fontWeight: 700, letterSpacing: '0.02em',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+            background: task.done ? 'transparent' : t.accent, color: task.done ? t.ink : '#fff',
+            boxShadow: task.done ? `inset 0 0 0 1px ${t.blockBorder}` : 'none',
+          }}>
+            {task.done ? '↺ Reprendre' : <><IcCheck size={16} sw={2.2} /> Terminer</>}
+          </button>
+          <button onClick={() => { onDelete(task.id); close(); }} style={{
+            flex: '0 0 auto', width: 52, borderRadius: 8, cursor: 'pointer',
+            border: `1px solid ${t.blockBorder}`, background: 'transparent', color: t.inkSoft,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}><IcTrash size={18} /></button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── ProgressBar ───────────────────────────────────────────────────────────
+function ProgressBar({ t, value, max, color }) {
+  const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
+  return (
+    <div style={{ height: 8, borderRadius: 6, background: `color-mix(in srgb, ${t.ink} 8%, ${t.blockBg})`, overflow: 'hidden' }}>
+      <div style={{ width: `${pct}%`, height: '100%', background: color || t.deep, borderRadius: 6, transition: 'width .3s' }} />
+    </div>
+  );
+}
+
+// ── WeekScreen ────────────────────────────────────────────────────────────
+function WeekScreen({ t, objectives, deepDoneToday, deepByObj }) {
+  const di  = window.DATE_INFO;
+  const dh  = window.DEEP_HISTORY;
+  const data = [0,1,2,3,4,5,6].map(i =>
+    i === di.isoDay ? deepDoneToday : (dh.week['week_' + i] || 0)
+  );
+  const total  = data.reduce((a, b) => a + b, 0);
+  const target = 20;
+  const max    = Math.max(3, ...data);
+  const best   = Math.max(...data);
+
+  const panel = { margin: '0 16px 14px', border: `1px solid ${t.hairline}`, background: t.blockBg, borderRadius: 8, padding: '16px', boxShadow: t.shadow };
+
+  return (
+    <div>
+      <div style={{ padding: '18px 20px 8px' }}>
+        <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, letterSpacing: '0.22em', textTransform: 'uppercase', color: t.inkSoft }}>Bilan · semaine</div>
+        <div style={{ fontFamily: 'var(--hand)', fontSize: 34, lineHeight: 1.02, color: t.hand, marginTop: 2, fontWeight: 700 }}>{di.weekLabel}</div>
+        <div style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: t.inkSoft, marginTop: 4 }}>{di.weekRange}</div>
+      </div>
+
+      <div style={panel}>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 7, fontFamily: 'var(--mono)', fontSize: 11, letterSpacing: '0.06em', color: t.inkSoft, textTransform: 'uppercase' }}>
+            <IcDeep size={12} style={{ color: t.deep }} /> Sessions deep work
+          </span>
+          <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: t.inkSoft }}>obj. {target}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, margin: '6px 0 12px' }}>
+          <span style={{ fontFamily: 'var(--mono)', fontSize: 52, fontWeight: 700, lineHeight: 0.9, color: t.ink }}>{fmtDeep(total)}</span>
+          <span style={{ fontFamily: 'var(--mono)', fontSize: 13, color: t.inkSoft, marginBottom: 6 }}>/ {target} cette semaine</span>
+        </div>
+        <ProgressBar t={t} value={total} max={target} />
+
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 96, marginTop: 20 }}>
+          {data.map((v, i) => {
+            const isToday = i === di.isoDay;
+            const days    = ['L','M','M','J','V','S','D'];
+            return (
+              <div key={i} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+                <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: isToday ? t.accent : t.inkSoft, fontWeight: isToday ? 700 : 500 }}>{fmtDeep(v)}</span>
+                <div style={{ width: '100%', height: `${(v / max) * 66 + 2}px`, borderRadius: 4, background: isToday ? t.accent : `color-mix(in srgb, ${t.deep} 16%, ${t.blockBg})`, border: `1px solid ${isToday ? t.accent : t.blockBorder}` }} />
+                <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: isToday ? t.accent : t.inkSoft, fontWeight: isToday ? 700 : 500 }}>{days[i]}</span>
+              </div>
+            );
+          })}
+        </div>
+        <div style={{ display: 'flex', gap: 18, marginTop: 14, fontFamily: 'var(--mono)', fontSize: 11, color: t.inkSoft }}>
+          <span>moy. <b style={{ color: t.ink }}>{(total / 7).toFixed(1)}</b>/j</span>
+          <span>record <b style={{ color: t.ink }}>{fmtDeep(best)}</b></span>
+        </div>
+      </div>
+
+      <div style={panel}>
+        <div style={{ fontFamily: 'var(--hand)', fontSize: 22, color: t.hand, fontWeight: 700, marginBottom: 14 }}>par objectif</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {objectives.map((o) => {
+            const v = (deepByObj && deepByObj[o.id]) || 0;
+            return (
+              <div key={o.id}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--mono)', fontSize: 12, marginBottom: 6 }}>
+                  <span style={{ color: t.ink }}>{o.label}</span>
+                  <span style={{ color: t.inkSoft }}><b style={{ color: t.ink }}>{fmtDeep(v)}</b> / {o.target}</span>
+                </div>
+                <ProgressBar t={t} value={v} max={o.target} />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div style={{ height: 20 }} />
+    </div>
+  );
+}
+
+// ── MonthScreen ───────────────────────────────────────────────────────────
+function MonthScreen({ t, deepDoneToday }) {
+  const di    = window.DATE_INFO;
+  const dh    = window.DEEP_HISTORY;
+  const dates = dh.monthDeep.map((v, i) => i === di.todayDate - 1 ? deepDoneToday : v);
+  const total  = dates.reduce((a, b) => a + b, 0);
+  const target = 80;
+
+  const cells = [];
+  for (let i = 0; i < di.firstWeekday; i++) cells.push(null);
+  for (let d = 1; d <= di.daysInMonth; d++) cells.push(d);
+  while (cells.length % 7) cells.push(null);
+  const rows = [];
+  for (let i = 0; i < cells.length; i += 7) rows.push(cells.slice(i, i + 7));
+
+  const weekTotals = rows.map((row, i) => ({
+    label: 'S' + (i + 1),
+    deep: row.reduce((a, d) => a + (d ? dates[d - 1] : 0), 0),
+  }));
+  const maxWeek = Math.max(1, ...weekTotals.map(w => w.deep));
+  const shade   = (n) => n <= 0 ? 'transparent' : `color-mix(in srgb, ${t.deep} ${22 + n * 19}%, ${t.blockBg})`;
+
+  const panel = { margin: '0 16px 14px', border: `1px solid ${t.hairline}`, background: t.blockBg, borderRadius: 8, padding: '16px', boxShadow: t.shadow };
+
+  return (
+    <div>
+      <div style={{ padding: '18px 20px 8px' }}>
+        <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, letterSpacing: '0.22em', textTransform: 'uppercase', color: t.inkSoft }}>Bilan · mois</div>
+        <div style={{ fontFamily: 'var(--hand)', fontSize: 34, lineHeight: 1.02, color: t.hand, marginTop: 2, fontWeight: 700 }}>{di.monthLabel}</div>
+        <div style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: t.inkSoft, marginTop: 4 }}>Vue d'ensemble</div>
+      </div>
+
+      <div style={panel}>
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, marginBottom: 12 }}>
+          <span style={{ fontFamily: 'var(--mono)', fontSize: 52, fontWeight: 700, lineHeight: 0.9, color: t.ink }}>{fmtDeep(total)}</span>
+          <span style={{ fontFamily: 'var(--mono)', fontSize: 13, color: t.inkSoft, marginBottom: 6 }}>sessions / obj. {target}</span>
+        </div>
+        <ProgressBar t={t} value={total} max={target} />
+
+        <div style={{ marginTop: 18 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 5, marginBottom: 6 }}>
+            {['L','M','M','J','V','S','D'].map((d, i) => (
+              <span key={i} style={{ textAlign: 'center', fontFamily: 'var(--mono)', fontSize: 9.5, color: t.inkSoft }}>{d}</span>
+            ))}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {rows.map((row, ri) => (
+              <div key={ri} style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 5 }}>
+                {row.map((d, ci) => {
+                  const n     = d ? dates[d - 1] : 0;
+                  const today = d === di.todayDate;
+                  return (
+                    <div key={ci} style={{
+                      aspectRatio: '1', borderRadius: 5,
+                      border: d ? `1px solid ${today ? t.accent : t.hairline}` : '1px solid transparent',
+                      background: d ? shade(n) : 'transparent',
+                      boxShadow: today ? `inset 0 0 0 1.5px ${t.accent}` : 'none',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    }}>
+                      {d && <span style={{ fontFamily: 'var(--mono)', fontSize: 9, color: n > 2 ? '#fff' : (today ? t.accent : t.inkSoft), fontWeight: today ? 700 : 400 }}>{d}</span>}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 12, fontFamily: 'var(--mono)', fontSize: 9.5, color: t.inkSoft }}>
+            <span>moins</span>
+            {[0,1,2,3,4].map((n) => (
+              <span key={n} style={{ width: 13, height: 13, borderRadius: 3, border: `1px solid ${t.hairline}`, background: shade(n) }} />
+            ))}
+            <span>plus</span>
+          </div>
+        </div>
+      </div>
+
+      <div style={panel}>
+        <div style={{ fontFamily: 'var(--hand)', fontSize: 22, color: t.hand, fontWeight: 700, marginBottom: 12 }}>bilans hebdo</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {weekTotals.map((wk) => (
+            <div key={wk.label} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: t.ink, width: 24 }}>{wk.label}</span>
+              <div style={{ flex: 1 }}><ProgressBar t={t} value={wk.deep} max={maxWeek} /></div>
+              <span style={{ fontFamily: 'var(--mono)', fontSize: 12, color: t.inkSoft, width: 58, textAlign: 'right' }}>
+                <b style={{ color: t.ink }}>{fmtDeep(wk.deep)}</b> deep
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div style={{ height: 20 }} />
+    </div>
+  );
+}
+
+// ── NavTab ────────────────────────────────────────────────────────────────
+function NavTab({ t, active, Comp, label, onClick }) {
+  return (
+    <button onClick={onClick} style={{
+      flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3,
+      background: 'none', border: 'none', cursor: 'pointer', padding: '8px 0 4px',
+      color: active ? t.accent : t.inkSoft,
+      fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: '0.08em', textTransform: 'uppercase',
+      opacity: active ? 1 : 0.65, transition: 'color .15s, opacity .15s',
+    }}>
+      <Comp size={21} sw={active ? 1.9 : 1.5} />
+      <span style={{ fontWeight: active ? 700 : 500 }}>{label}</span>
+    </button>
+  );
+}
+
+// ── DayApp — racine ────────────────────────────────────────────────────────
+function DayApp() {
+  const t          = window.DAY_THEME;
+  const objectives = window.DAY_OBJECTIVES;
+  const objMap     = useMemo(() => Object.fromEntries(objectives.map(o => [o.id, o])), []);
+  const STORE_KEY  = '1day:tasks:v2';
+
+  const [tasks, setTasks]   = useState(() => {
+    try {
+      const s = JSON.parse(localStorage.getItem(STORE_KEY));
+      if (Array.isArray(s)) return s;
+    } catch {}
+    return [];
+  });
+  const [screen, setScreen] = useState('day');
+  const [openId, setOpenId] = useState(null);
+  const scrollRef            = useRef(null);
+
+  // Persister les tâches
+  useEffect(() => {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(tasks)); } catch {}
+  }, [tasks]);
+
+  // Persister deep work du jour pour l'historique
+  useEffect(() => {
+    const deepToday = tasks.filter(x => x.done).reduce((a, x) => a + (x.deepUnits || 0), 0);
+    if (deepToday > 0) {
+      try { localStorage.setItem('1day:deep:' + window.DATE_INFO.todayISO, String(deepToday)); } catch {}
+    }
+  }, [tasks]);
+
+  // Scroll vers "maintenant" à l'ouverture de l'écran Jour
+  useEffect(() => {
+    if (screen !== 'day' || !scrollRef.current) return;
+    const { dayStart, hourH } = window.DAY_GEO;
+    const y = Math.max(0, (nowMin() - dayStart) / 60 * hourH - 80);
+    scrollRef.current.scrollTop = y;
+  }, [screen]);
+
+  const patchTask  = (id, patch) => setTasks(arr => arr.map(x => x.id === id ? { ...x, ...patch } : x));
+  const toggleDone = (id)        => setTasks(arr => arr.map(x => x.id === id ? { ...x, done: !x.done } : x));
+  const deleteTask = (id)        => { setTasks(arr => arr.filter(x => x.id !== id)); setOpenId(null); };
+  const addTask    = () => {
+    const { dayStart, dayEnd } = window.DAY_GEO;
+    let start = Math.ceil(nowMin() / 30) * 30;
+    start = Math.max(dayStart, Math.min(dayEnd - 60, start));
+    const id = 'n' + Date.now();
+    setTasks(arr => [...arr, { id, title: 'Nouvelle tâche', start, dur: 60, wig: null, deepUnits: 0, done: false, note: '', primary: '', why: '' }]);
+    setOpenId(id);
+  };
+
+  const openTask      = tasks.find(x => x.id === openId) || null;
+  const deepDoneToday = tasks.filter(x => x.done).reduce((a, x) => a + (x.deepUnits || 0), 0);
+  const deepByObj     = {};
+  for (const x of tasks) if (x.done && x.wig) deepByObj[x.wig] = (deepByObj[x.wig] || 0) + (x.deepUnits || 0);
+
+  return (
+    <div style={{
+      position: 'fixed', inset: 0,
+      display: 'flex', flexDirection: 'column',
+      background: t.paper, color: t.ink, fontFamily: 'var(--mono)',
+    }}>
+      {/* Zone scrollable principale */}
+      <div ref={scrollRef} style={{
+        flex: 1, overflowY: 'auto', overflowX: 'hidden', position: 'relative',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        WebkitOverflowScrolling: 'touch',
+      }}>
+        {screen === 'day'   && <TodayScreen t={t} tasks={tasks} objMap={objMap} onOpenTask={setOpenId} onToggleDone={toggleDone} />}
+        {screen === 'week'  && <WeekScreen  t={t} objectives={objectives} deepDoneToday={deepDoneToday} deepByObj={deepByObj} />}
+        {screen === 'month' && <MonthScreen t={t} deepDoneToday={deepDoneToday} />}
+      </div>
+
+      {/* FAB ajouter tâche */}
+      {screen === 'day' && !openTask && (
+        <button onClick={addTask} aria-label="Ajouter une tâche" style={{
+          position: 'fixed', right: 18,
+          bottom: 'calc(64px + env(safe-area-inset-bottom, 0px) + 12px)',
+          width: 52, height: 52, borderRadius: 16,
+          background: t.accent, color: '#fff', border: 'none', cursor: 'pointer',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          boxShadow: '0 6px 20px rgba(192,71,59,0.35)', zIndex: 10,
+        }}>
+          <IcPlus size={24} sw={2} />
+        </button>
+      )}
+
+      {/* Task sheet */}
+      {openTask && (
+        <TaskSheet t={t} task={openTask} objectives={objectives}
+          onChange={(patch) => patchTask(openId, patch)}
+          onClose={() => setOpenId(null)}
+          onDelete={deleteTask}
+          onToggleDone={toggleDone} />
+      )}
+
+      {/* Bottom nav */}
+      <div style={{
+        flex: '0 0 auto', display: 'flex', alignItems: 'stretch',
+        borderTop: `1px solid ${t.hairline}`, background: t.paperDeep,
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        position: 'relative', zIndex: 3,
+      }}>
+        <NavTab t={t} active={screen === 'day'}   Comp={IcDay}   label="Jour"    onClick={() => setScreen('day')} />
+        <NavTab t={t} active={screen === 'week'}  Comp={IcWeek}  label="Semaine" onClick={() => setScreen('week')} />
+        <NavTab t={t} active={screen === 'month'} Comp={IcMonth} label="Mois"    onClick={() => setScreen('month')} />
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<DayApp />);
+</script>
+</body>
+</html>

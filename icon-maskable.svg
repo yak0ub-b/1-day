@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Fond plein pour maskable (safe zone = cercle de 80% du carré) -->
+  <rect width="512" height="512" fill="#fbfaf6"/>
+  <rect x="156" y="108" width="200" height="296" rx="28" fill="white" stroke="#26241f" stroke-width="9"/>
+  <line x1="196" y1="196" x2="316" y2="196" stroke="#26241f" stroke-width="11" stroke-linecap="round"/>
+  <line x1="196" y1="244" x2="296" y2="244" stroke="#a39d8f" stroke-width="9" stroke-linecap="round"/>
+  <line x1="196" y1="288" x2="308" y2="288" stroke="#a39d8f" stroke-width="9" stroke-linecap="round"/>
+  <line x1="196" y1="332" x2="272" y2="332" stroke="#a39d8f" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="156" cy="244" r="9" fill="#c0473b"/>
+  <line x1="156" y1="108" x2="156" y2="404" stroke="#c0473b" stroke-width="3.5" opacity="0.4"/>
+</svg>
